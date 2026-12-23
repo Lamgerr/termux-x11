@@ -1,0 +1,18 @@
+{
+  "appearance": {
+    "font": {
+      "scale": 0.85,
+      "icon": {
+        "family": "Material Symbols Rounded"
+      }
+    },
+    "anim": {
+      "durations": {
+        "scale": 0.35
+      }
+    }
+  },
+  "bar": {
+    "persistent": true
+  }
+}

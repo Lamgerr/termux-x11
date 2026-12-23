@@ -1,0 +1,62 @@
+#!/data/data/com.termux/files/usr/bin/bash
+# Launch native Hyprland on Termux:X11 / LX11.
+# Based on upstream hypstart (xlients112/hyprland-termux), adapted:
+#  - DISPLAY_NUM defaults to 1 (Launcher's Xwayland owns abstract :0;
+#    override with HYPSTART_DISPLAY=0 on plain Termux:X11 setups)
+#  - stops an XFCE session on the same display first
+#  - force-stops LX11 app so its surface renegotiates size (like tx11start)
+# Return to XFCE afterwards by running tx11start.
+DISPLAY_NUM="${HYPSTART_DISPLAY:-1}"
+
+pkill -9 -f "Hyprland|termux-x11|virgl_test_server_android|swaybg|alacritty|foot|quickshell|caelestia-autostart|hide-x-cursor" 2>/dev/null || true
+pkill -9 -f "xfce4-session|xfwm4|xfce4-panel|xfdesktop" 2>/dev/null || true
+sleep 1
+rm -rf ~/.cache/hyprland/* 2>/dev/null || true
+
+export XDG_RUNTIME_DIR="$PREFIX/tmp/h"
+mkdir -p "$XDG_RUNTIME_DIR"
+chmod 700 "$XDG_RUNTIME_DIR"
+
+rm -rf "$TMPDIR"/.X11-unix/X"${DISPLAY_NUM}" "$TMPDIR"/.X"${DISPLAY_NUM}"-lock "$XDG_RUNTIME_DIR"/wayland-* "$XDG_RUNTIME_DIR"/hypr 2>/dev/null || true
+
+unset GALLIUM_DRIVER PULSE_SERVER WAYLAND_DISPLAY
+
+if [ "${HYPSTART_GPU:-0}" = "1" ]; then
+  export VK_ICD_FILENAMES="$PREFIX/share/vulkan/icd.d/wrapper_icd.aarch64.json"
+  export MESA_VK_WSI_PRESENT_MODE=mailbox
+  export MESA_VK_WSI_DEBUG=blit
+  export MESA_SHADER_CACHE=512MB
+  export MESA_SHADER_CACHE_DISABLE=false
+  export vblank_mode=0
+  MESA_NO_ERROR=1 virgl_test_server_android --angle-vulkan &
+  export GALLIUM_DRIVER=virpipe
+  sleep 1
+else
+  # Software rendering (llvmpipe): no virgl server to lose connection to.
+  # Slower, but stable under quickshell load on Mali/ANGLE setups.
+  # Set HYPSTART_GPU=1 to re-enable virgl hardware rendering.
+  unset VK_ICD_FILENAMES MESA_VK_WSI_PRESENT_MODE MESA_VK_WSI_DEBUG
+  export LIBGL_ALWAYS_SOFTWARE=1
+  export MESA_LOADER_DRIVER_OVERRIDE=llvmpipe
+  export GALLIUM_DRIVER=llvmpipe
+fi
+
+am force-stop com.termux.x11 >/dev/null 2>&1 || true
+sleep 1
+
+export DISPLAY=":${DISPLAY_NUM}"
+# Align X-server cursor with Hyprland's (avoids double/ghost cursor)
+export XCURSOR_THEME=Bibata-Modern-Ice
+export XCURSOR_SIZE=24
+
+LOG_FILE="$PREFIX/tmp/hyprland.log"
+# Start the X server FIRST, then the LX11 app (tx11start order): the app
+# connects its surface and resizes the root to the surface size, and
+# xstartup.sh waits for that size to settle before exec'ing Hyprland
+# (whose X11 backend sizes its window once at init). Short xstartup arg:
+# the termux-x11 shim rejects overlong xstartup strings.
+termux-x11 ":${DISPLAY_NUM}" -xstartup "sh $PREFIX/bin/hyprland-xstartup.sh" &
+SERVER_PID=$!
+sleep 2
+am start --user 0 -n com.termux.x11/com.termux.x11.MainActivity >/dev/null 2>&1
+wait $SERVER_PID
